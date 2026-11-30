@@ -5,7 +5,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { JWT_SECRET } = require('../middleware/memberAuth');
 
-const FRONTEND_APP_URL = process.env.FRONTEND_APP_URL || 'http://adminmuscle.weprixe.in';
+const FRONTEND_APP_URL = process.env.FRONTEND_APP_URL || 'https://adminmuscle.weprixe.in';
 
 // Helper: Haversine distance in meters
 function getHaversineDistance(lat1, lon1, lat2, lon2) {
