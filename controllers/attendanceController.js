@@ -5,7 +5,13 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { JWT_SECRET } = require('../middleware/memberAuth');
 
-const FRONTEND_APP_URL = process.env.FRONTEND_APP_URL || 'https://adminmuscle.weprixe.in';
+function getFrontendAppUrl() {
+  let url = process.env.FRONTEND_APP_URL || 'https://adminmuscle.weprixe.in';
+  if (!url.startsWith('http://') && !url.startsWith('https://')) {
+    url = `https://${url}`;
+  }
+  return url.replace(/\/+$/, '');
+}
 
 // Helper: Haversine distance in meters
 function getHaversineDistance(lat1, lon1, lat2, lon2) {
@@ -64,12 +70,13 @@ function calculateWorkingHours(punches, isToday = true) {
 async function getQRSettings(req, res) {
   try {
     const [rows] = await pool.query('SELECT * FROM attendance_qr_settings WHERE id = 1');
+    const appUrl = getFrontendAppUrl();
 
     let settings;
     if (rows.length === 0) {
       // Initialize default settings
       const initialToken = `MG-ATT-${Date.now()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-      const attendanceUrl = `${FRONTEND_APP_URL}/attendance?token=${initialToken}`;
+      const attendanceUrl = `${appUrl}/attendance?token=${initialToken}`;
       const qrImageData = await QRCode.toDataURL(attendanceUrl, {
         width: 600,
         margin: 2,
@@ -89,12 +96,14 @@ async function getQRSettings(req, res) {
       settings = rows[0];
     }
 
+    const attendanceUrl = `${appUrl}/attendance?token=${settings.qr_token}`;
+
     return res.status(200).json({
       success: true,
       data: {
         qrToken: settings.qr_token,
         qrImageData: settings.qr_image_data,
-        attendanceUrl: `${FRONTEND_APP_URL}/attendance?token=${settings.qr_token}`,
+        attendanceUrl,
         geofenceLatitude: settings.geofence_latitude,
         geofenceLongitude: settings.geofence_longitude,
         geofenceRadiusMeters: settings.geofence_radius_meters,
@@ -112,8 +121,9 @@ async function getQRSettings(req, res) {
 // 2. POST Regenerate & Invalidate QR Scanner
 async function regenerateQR(req, res) {
   try {
+    const appUrl = getFrontendAppUrl();
     const newToken = `MG-ATT-${Date.now()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-    const attendanceUrl = `${FRONTEND_APP_URL}/attendance?token=${newToken}`;
+    const attendanceUrl = `${appUrl}/attendance?token=${newToken}`;
     const qrImageData = await QRCode.toDataURL(attendanceUrl, {
       width: 600,
       margin: 2,
