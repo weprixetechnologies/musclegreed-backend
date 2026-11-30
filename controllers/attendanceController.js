@@ -5,7 +5,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { JWT_SECRET } = require('../middleware/memberAuth');
 
-const FRONTEND_APP_URL = process.env.FRONTEND_APP_URL || 'http://localhost:3001';
+const FRONTEND_APP_URL = process.env.FRONTEND_APP_URL || 'http://adminmuscle.weprixe.in';
 
 // Helper: Haversine distance in meters
 function getHaversineDistance(lat1, lon1, lat2, lon2) {
@@ -208,7 +208,7 @@ async function markAttendance(req, res) {
         if (decodedMember && decodedMember.id) {
           memberUser = decodedMember;
         }
-      } catch (e) {}
+      } catch (e) { }
 
       // If not a member, try Staff token
       if (!memberUser) {
@@ -217,7 +217,7 @@ async function markAttendance(req, res) {
           if (decodedAdmin && decodedAdmin.id) {
             staffUser = decodedAdmin;
           }
-        } catch (e) {}
+        } catch (e) { }
       }
     }
 
@@ -533,7 +533,7 @@ async function getMyAttendanceStatus(req, res) {
         if (decodedMember && decodedMember.id) {
           memberUser = decodedMember;
         }
-      } catch (e) {}
+      } catch (e) { }
 
       if (!memberUser) {
         try {
@@ -541,7 +541,7 @@ async function getMyAttendanceStatus(req, res) {
           if (decodedAdmin && decodedAdmin.id) {
             staffUser = decodedAdmin;
           }
-        } catch (e) {}
+        } catch (e) { }
       }
     }
 
