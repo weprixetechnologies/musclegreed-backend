@@ -45,8 +45,8 @@ router.get('/attendance/my-status', getMyAttendanceStatus);
 router.get('/attendance/members', adminAuth, getMemberAttendanceSheet);
 router.get('/admin/attendance/members', adminAuth, getMemberAttendanceSheet);
 
-// 5. Staff Attendance Logs Report (Superadmin, Admin, Receptionist)
-router.get('/attendance/logs', adminAuth, requireRoles('superadmin', 'admin', 'receptionist'), getAttendanceLogs);
+// 5. Staff Attendance Logs Report (Superadmin, Admin, Receptionist, Trainer)
+router.get('/attendance/logs', adminAuth, requireRoles('superadmin', 'admin', 'receptionist', 'trainer'), getAttendanceLogs);
 
 // ================= ADMIN / RECEPTIONIST QR & GEOFENCE CONTROLS =================
 // 5. Invalidate & Regenerate QR Scanner (Admin, Superadmin, Receptionist)

@@ -22,8 +22,8 @@ function getHaversineDistance(lat1, lon1, lat2, lon2) {
   return R * c;
 }
 
-// Helper: Calculate total working hours from an array of ordered punches for today
-function calculateWorkingHours(punches) {
+// Helper: Calculate total working hours from an array of ordered punches
+function calculateWorkingHours(punches, isToday = true) {
   if (!punches || punches.length === 0) {
     return { totalMinutes: 0, formatted: '0 hrs 0 mins', isCurrentlyIn: false };
   }
@@ -33,16 +33,21 @@ function calculateWorkingHours(punches) {
 
   for (const p of punches) {
     const time = new Date(p.punch_time).getTime();
+    if (isNaN(time)) continue;
+
     if (p.punch_type === 'IN') {
       lastInTime = time;
-    } else if (p.punch_type === 'OUT' && lastInTime) {
-      totalMs += (time - lastInTime);
-      lastInTime = null;
+    } else if (p.punch_type === 'OUT') {
+      if (lastInTime) {
+        totalMs += Math.max(0, time - lastInTime);
+        lastInTime = null;
+      }
     }
   }
 
-  const isCurrentlyIn = Boolean(lastInTime);
-  if (lastInTime) {
+  // Only consider active/live check-in if the query is for TODAY
+  const isCurrentlyIn = Boolean(isToday && lastInTime);
+  if (isCurrentlyIn && lastInTime) {
     const now = Date.now();
     totalMs += Math.max(0, now - lastInTime);
   }
@@ -441,17 +446,16 @@ async function markAttendance(req, res) {
   }
 }
 
-// 5. GET Staff Attendance Logs & Daily Summary (Protected)
+// 5. GET Staff Attendance Logs Report (Superadmin, Admin, Receptionist, Trainer)
 async function getAttendanceLogs(req, res) {
   try {
     const { date, staffId } = req.query;
 
-    // Get active date (either provided date or MySQL CURDATE())
-    let targetDate = date ? date.trim() : null;
-    if (!targetDate) {
-      const [todayRow] = await pool.query("SELECT DATE_FORMAT(CURDATE(), '%Y-%m-%d') as today");
-      targetDate = todayRow[0].today;
-    }
+    const [todayRow] = await pool.query("SELECT DATE_FORMAT(CURDATE(), '%Y-%m-%d') as today");
+    const todayDate = todayRow[0].today;
+
+    let targetDate = (date && date.trim()) ? date.trim() : todayDate;
+    const isToday = targetDate === todayDate;
 
     // Fetch all active staff
     const [staffList] = await pool.query(`
@@ -479,11 +483,11 @@ async function getAttendanceLogs(req, res) {
 
     const report = staffList.map((staff) => {
       const staffPunches = punchesByStaff[staff.id] || [];
-      const { formatted, isCurrentlyIn } = calculateWorkingHours(staffPunches);
+      const { formatted, isCurrentlyIn } = calculateWorkingHours(staffPunches, isToday);
 
       let status = 'ABSENT';
       if (staffPunches.length > 0) {
-        status = isCurrentlyIn ? 'CHECKED IN' : 'CHECKED OUT';
+        status = isCurrentlyIn ? 'CHECKED IN' : (isToday ? 'CHECKED OUT' : 'COMPLETED');
       }
 
       const firstIn = staffPunches.find((p) => p.punch_type === 'IN');
@@ -498,7 +502,7 @@ async function getAttendanceLogs(req, res) {
         status,
         isCurrentlyIn,
         firstInTime: firstIn ? firstIn.time_formatted : 'N/A',
-        lastOutTime: lastOut ? lastOut.time_formatted : 'N/A',
+        lastOutTime: lastOut ? lastOut.time_formatted : (isCurrentlyIn ? 'Active Now' : 'N/A'),
         totalWorkingHours: formatted,
         totalPunchesCount: staffPunches.length,
         punches: staffPunches,
@@ -545,8 +549,12 @@ async function getMyAttendanceStatus(req, res) {
       return res.status(401).json({ success: false, message: 'Authentication required.' });
     }
 
+    const [todayRow] = await pool.query("SELECT DATE_FORMAT(CURDATE(), '%Y-%m-%d') as today");
+    const todayDate = todayRow[0].today;
+
     const { date } = req.query;
-    let targetDate = date ? date.trim() : null;
+    let targetDate = (date && date.trim()) ? date.trim() : todayDate;
+    const isToday = targetDate === todayDate;
     let dateCondition = targetDate ? 'date = ?' : 'date = CURDATE()';
 
     // Member attendance logs
@@ -562,11 +570,11 @@ async function getMyAttendanceStatus(req, res) {
         ORDER BY punch_time ASC
       `, params);
 
-      const { formatted, isCurrentlyIn } = calculateWorkingHours(todayPunches);
+      const { formatted, isCurrentlyIn } = calculateWorkingHours(todayPunches, isToday);
 
       let status = 'NOT CHECKED IN';
       if (todayPunches.length > 0) {
-        status = isCurrentlyIn ? 'CHECKED IN' : 'CHECKED OUT';
+        status = isCurrentlyIn ? 'CHECKED IN' : (isToday ? 'CHECKED OUT' : 'COMPLETED');
       }
 
       const [recentLogs] = await pool.query(`
@@ -611,11 +619,11 @@ async function getMyAttendanceStatus(req, res) {
       ORDER BY punch_time ASC
     `, params);
 
-    const { formatted, isCurrentlyIn } = calculateWorkingHours(todayPunches);
+    const { formatted, isCurrentlyIn } = calculateWorkingHours(todayPunches, isToday);
 
     let status = 'NOT PUNCHED';
     if (todayPunches.length > 0) {
-      status = isCurrentlyIn ? 'CHECKED IN' : 'CHECKED OUT';
+      status = isCurrentlyIn ? 'CHECKED IN' : (isToday ? 'CHECKED OUT' : 'COMPLETED');
     }
 
     const [recentLogs] = await pool.query(`
@@ -658,13 +666,14 @@ async function getMemberAttendanceSheet(req, res) {
   try {
     const { date, search } = req.query;
 
-    let targetDate = date ? date.trim() : null;
-    if (!targetDate) {
-      const [todayRow] = await pool.query("SELECT DATE_FORMAT(CURDATE(), '%Y-%m-%d') as today");
-      targetDate = todayRow[0].today;
-    }
+    const [todayRow] = await pool.query("SELECT DATE_FORMAT(CURDATE(), '%Y-%m-%d') as today");
+    const todayDate = todayRow[0].today;
+
+    let targetDate = (date && date.trim()) ? date.trim() : todayDate;
+    const isToday = targetDate === todayDate;
 
     // Query member_attendance_logs for targetDate
+    // Joined with memberships to retrieve active plan info (supports both membership_id and fallback user_id)
     const [punches] = await pool.query(`
       SELECT 
         mal.id,
@@ -681,7 +690,7 @@ async function getMemberAttendanceSheet(req, res) {
         m.service_title,
         m.status as membership_status
       FROM member_attendance_logs mal
-      LEFT JOIN memberships m ON m.membership_id = mal.membership_id COLLATE utf8mb4_unicode_ci
+      LEFT JOIN memberships m ON (m.membership_id = mal.membership_id OR (mal.membership_id IS NULL AND m.user_id = mal.user_id AND m.status = 'active'))
       WHERE mal.date = ?
       ORDER BY mal.punch_time ASC
     `, [targetDate]);
@@ -696,7 +705,7 @@ async function getMemberAttendanceSheet(req, res) {
     // Transform into attendance records
     const attendanceRecords = Object.keys(punchesByUser).map((userId) => {
       const userPunches = punchesByUser[userId];
-      const { formatted, isCurrentlyIn } = calculateWorkingHours(userPunches);
+      const { formatted, isCurrentlyIn } = calculateWorkingHours(userPunches, isToday);
 
       const firstPunch = userPunches[0];
       const firstIn = userPunches.find((p) => p.punch_type === 'IN');
@@ -711,10 +720,10 @@ async function getMemberAttendanceSheet(req, res) {
         planTitle: firstPunch.plan_title || 'General Athlete',
         serviceTitle: firstPunch.service_title || 'Gym Facility',
         membershipStatus: firstPunch.membership_status || 'active',
-        status: isCurrentlyIn ? 'CHECKED IN' : 'CHECKED OUT',
+        status: isCurrentlyIn ? 'CHECKED IN' : (isToday ? 'CHECKED OUT' : 'COMPLETED'),
         isCurrentlyIn,
         firstInTime: firstIn ? firstIn.time_formatted : 'N/A',
-        lastOutTime: lastOut && !isCurrentlyIn ? lastOut.time_formatted : (isCurrentlyIn ? 'Active Now' : 'N/A'),
+        lastOutTime: lastOut ? lastOut.time_formatted : (isCurrentlyIn ? 'Active Now' : 'N/A'),
         totalWorkoutDuration: formatted,
         totalPunchesCount: userPunches.length,
         distanceMeters: latestPunch?.distance_meters,

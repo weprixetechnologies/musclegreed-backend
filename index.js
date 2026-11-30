@@ -32,10 +32,10 @@ app.use('/uploads', express.static(path.join(__dirname, 'public/uploads')));
 
 // CORS configuration for admin frontend and gymweb frontend
 const allowedOrigins = [
-  process.env.ADMIN_FRONTEND_URL || 'http://localhost:3000',
-  'http://localhost:3000',
+  process.env.ADMIN_FRONTEND_URL || 'https://adminmuscle.weprixe.in',
+  'https://adminmuscle.weprixe.in',
   'http://127.0.0.1:3000',
-  'http://localhost:3000',
+  'https://adminmuscle.weprixe.in',
   'http://localhost:3001',
   'http://127.0.0.1:3001',
   'http://localhost:3001',
