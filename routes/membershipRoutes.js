@@ -40,17 +40,30 @@ router.post('/subscriptions/enroll', enrollSubscription);
 // 5. Renew or extend membership
 router.post('/memberships/renew', renewMembership);
 
+// Role checking helper middleware
+function requireRoles(...roles) {
+  return (req, res, next) => {
+    if (!req.admin || !roles.includes(req.admin.role?.toLowerCase())) {
+      return res.status(403).json({
+        success: false,
+        message: `Forbidden: This action requires one of the following roles: ${roles.join(', ')}`,
+      });
+    }
+    next();
+  };
+}
+
 // ================= ADMIN ENDPOINTS =================
 // Payment settings
-router.put('/admin/payment-settings', adminAuth, updatePaymentSettings);
+router.put('/admin/payment-settings', adminAuth, requireRoles('superadmin', 'admin', 'receptionist'), updatePaymentSettings);
 
 // Orders / Approvals
-router.get('/admin/subscription-orders', adminAuth, getAdminSubscriptionOrders);
-router.put('/admin/subscription-orders/:orderId/review', adminAuth, reviewSubscriptionOrder);
+router.get('/admin/subscription-orders', adminAuth, requireRoles('superadmin', 'admin', 'receptionist'), getAdminSubscriptionOrders);
+router.put('/admin/subscription-orders/:orderId/review', adminAuth, requireRoles('superadmin', 'admin', 'receptionist'), reviewSubscriptionOrder);
 
 // Members directory
-router.get('/admin/members', adminAuth, getAdminMembers);
-router.put('/admin/members/:id/status', adminAuth, updateMemberStatus);
-router.put('/admin/memberships/:membershipId/status', adminAuth, updateMembershipStatus);
+router.get('/admin/members', adminAuth, requireRoles('superadmin', 'admin', 'receptionist'), getAdminMembers);
+router.put('/admin/members/:id/status', adminAuth, requireRoles('superadmin', 'admin', 'receptionist'), updateMemberStatus);
+router.put('/admin/memberships/:membershipId/status', adminAuth, requireRoles('superadmin', 'admin', 'receptionist'), updateMembershipStatus);
 
 module.exports = router;

@@ -1,4 +1,17 @@
 const defaultHomepageData = {
+  branding: {
+    logoUrl: "",
+    logoText: "MUSCLE",
+    logoHighlight: "GREED",
+    tagline: "ELITE ATHLETIC SANCTUARY",
+    displayMode: "text", // "text" | "image" | "both"
+    colorScheme: "red",
+    primaryColor: "#FF1018",
+    primaryHover: "#ff2b32",
+    primaryDark: "#B90000",
+    primaryGlow: "rgba(255, 16, 24, 0.4)",
+    adminColorScheme: "match",
+  },
   hero: {
     bgDesktop: "/images/hero-bg.jpg",
     bgMobile: "/images/hero-bg.jpg",

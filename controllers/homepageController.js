@@ -23,7 +23,11 @@ async function ensureTableAndData() {
     );
     return defaultHomepageData;
   }
-  return typeof rows[0].data === 'string' ? JSON.parse(rows[0].data) : rows[0].data;
+  const parsed = typeof rows[0].data === 'string' ? JSON.parse(rows[0].data) : rows[0].data;
+  if (!parsed.branding) {
+    parsed.branding = defaultHomepageData.branding;
+  }
+  return parsed;
 }
 
 // 1. GET Homepage Data (Public for ISR)
@@ -156,9 +160,69 @@ async function resetHomepage(req, res) {
   }
 }
 
+// 5. GET Branding (Public fast endpoint for logo & color scheme)
+async function getBranding(req, res) {
+  try {
+    const data = await ensureTableAndData();
+    return res.status(200).json({
+      success: true,
+      data: data.branding || defaultHomepageData.branding,
+    });
+  } catch (error) {
+    console.error('getBranding error:', error);
+    return res.status(200).json({
+      success: true,
+      data: defaultHomepageData.branding,
+    });
+  }
+}
+
+// 6. PUT Branding (Protected Admin Endpoint)
+async function updateBranding(req, res) {
+  try {
+    const newBranding = req.body;
+    if (!newBranding || typeof newBranding !== 'object') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid branding payload',
+      });
+    }
+
+    const currentData = await ensureTableAndData();
+    currentData.branding = {
+      ...(currentData.branding || defaultHomepageData.branding),
+      ...newBranding,
+    };
+
+    // Upsert into MySQL
+    await pool.query(
+      'INSERT INTO homepage_config (id, data) VALUES (1, ?) ON DUPLICATE KEY UPDATE data = VALUES(data)',
+      [JSON.stringify(currentData)]
+    );
+
+    // Refresh Redis cache
+    await setCache(REDIS_HOMEPAGE_KEY, currentData, 86400);
+
+    return res.status(200).json({
+      success: true,
+      message: 'Logo and color scheme updated successfully',
+      data: currentData.branding,
+    });
+  } catch (error) {
+    console.error('updateBranding error:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to update branding settings',
+      error: error.message,
+    });
+  }
+}
+
 module.exports = {
   getHomepage,
   updateHomepage,
   uploadMedia,
   resetHomepage,
+  getBranding,
+  updateBranding,
 };

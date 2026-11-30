@@ -7,6 +7,8 @@ const {
   updateHomepage,
   uploadMedia,
   resetHomepage,
+  getBranding,
+  updateBranding,
 } = require('../controllers/homepageController');
 
 // Configure multer with memory storage (for direct stream to Bunny/file)
@@ -18,10 +20,12 @@ const upload = multer({
   },
 });
 
-// Public endpoint for ISR homepage generation
+// Public endpoint for ISR homepage generation & branding
 router.get('/homepage', getHomepage);
+router.get('/branding', getBranding);
 
 // Admin-only endpoints
+router.put('/admin/branding', adminAuth, updateBranding);
 router.put('/admin/homepage', adminAuth, updateHomepage);
 router.post('/admin/homepage/reset', adminAuth, resetHomepage);
 router.post('/admin/upload', adminAuth, upload.single('file'), uploadMedia);

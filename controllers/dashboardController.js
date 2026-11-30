@@ -37,54 +37,10 @@ function formatActivityTime(date) {
 // GET /api/admin/dashboard/stats
 async function getDashboardStats(req, res) {
   try {
-    // 1. Members Statistics
-    const [userRows] = await pool.query(`
-      SELECT 
-        COUNT(*) as totalMembers,
-        SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) as activeMembers,
-        SUM(CASE WHEN created_at >= DATE_FORMAT(NOW(), '%Y-%m-01') THEN 1 ELSE 0 END) as newMembersThisMonth
-      FROM users
-    `);
-    const totalMembers = Number(userRows[0]?.totalMembers) || 0;
-    const activeMembers = Number(userRows[0]?.activeMembers) || 0;
-    const newMembersThisMonth = Number(userRows[0]?.newMembersThisMonth) || 0;
+    const userRole = (req.admin?.role || '').toLowerCase();
+    const isTrainer = userRole === 'trainer';
 
-    // 2. Subscriptions Statistics
-    const [membershipRows] = await pool.query(`
-      SELECT 
-        COUNT(*) as totalMemberships,
-        SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) as activeMemberships,
-        SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as pendingMemberships,
-        SUM(CASE WHEN status = 'paused' THEN 1 ELSE 0 END) as pausedMemberships
-      FROM memberships
-    `);
-    const totalMemberships = Number(membershipRows[0]?.totalMemberships) || 0;
-    const activeMemberships = Number(membershipRows[0]?.activeMemberships) || 0;
-    const pendingMemberships = Number(membershipRows[0]?.pendingMemberships) || 0;
-    const pausedMemberships = Number(membershipRows[0]?.pausedMemberships) || 0;
-
-    // 3. Revenue from Approved Subscription Orders
-    const [orderRows] = await pool.query(`
-      SELECT amount, status, created_at, reviewed_at
-      FROM subscription_orders
-      WHERE status = 'approved'
-    `);
-
-    let totalRevenue = 0;
-    let monthlyRevenue = 0;
-    const currentMonthKey = new Date().toISOString().slice(0, 7); // 'YYYY-MM'
-
-    for (const ord of orderRows) {
-      const rawNum = parseInt((ord.amount || '').replace(/[^0-9]/g, ''), 10) || 0;
-      totalRevenue += rawNum;
-
-      const orderMonth = ord.created_at ? new Date(ord.created_at).toISOString().slice(0, 7) : null;
-      if (orderMonth === currentMonthKey) {
-        monthlyRevenue += rawNum;
-      }
-    }
-
-    // 4. Attendance Statistics for Today
+    // 1. Attendance Statistics for Today (Common to all roles)
     const [memberPunchesToday] = await pool.query(`
       SELECT 
         COUNT(DISTINCT user_id) as memberCheckinsToday,
@@ -107,23 +63,13 @@ async function getDashboardStats(req, res) {
 
     const totalCheckinsToday = memberCheckinsToday + staffCheckinsToday;
 
-    // 5. Live Recent Activity (Orders + Attendance)
-    const [recentOrders] = await pool.query(`
-      SELECT 
-        so.id, so.order_id, so.type, so.plan_title, so.amount, so.status, so.created_at,
-        u.name as member_name
-      FROM subscription_orders so
-      LEFT JOIN users u ON u.id = so.user_id
-      ORDER BY so.created_at DESC
-      LIMIT 8
-    `);
-
+    // Recent Attendance Logs
     const [recentMemberLogs] = await pool.query(`
       SELECT 
         id, member_name, punch_type, punch_time, created_at
       FROM member_attendance_logs
       ORDER BY punch_time DESC
-      LIMIT 6
+      LIMIT 8
     `);
 
     const [recentStaffLogs] = await pool.query(`
@@ -131,29 +77,10 @@ async function getDashboardStats(req, res) {
         id, staff_name, staff_role, punch_type, punch_time, created_at
       FROM staff_attendance_logs
       ORDER BY punch_time DESC
-      LIMIT 6
+      LIMIT 8
     `);
 
     const combinedActivity = [];
-
-    // Map orders
-    for (const o of recentOrders) {
-      let actionText = '';
-      if (o.type === 'new_subscription') actionText = `New Pass: ${o.plan_title} (${o.amount})`;
-      else if (o.type === 'extension') actionText = `Pass Extension: ${o.plan_title} (${o.amount})`;
-      else if (o.type === 'renewal') actionText = `Pass Renewal: ${o.plan_title} (${o.amount})`;
-      else actionText = `Order: ${o.plan_title} (${o.amount})`;
-
-      combinedActivity.push({
-        id: `ord-${o.id}`,
-        member: o.member_name || 'Athlete Member',
-        action: actionText,
-        time: formatActivityTime(o.created_at),
-        timestamp: new Date(o.created_at).getTime(),
-        status: o.status === 'approved' ? 'Completed' : o.status === 'pending' ? 'Pending Review' : 'Rejected',
-        type: 'subscription',
-      });
-    }
 
     // Map member attendance
     for (const m of recentMemberLogs) {
@@ -178,6 +105,139 @@ async function getDashboardStats(req, res) {
         timestamp: new Date(s.punch_time).getTime(),
         status: s.punch_type === 'IN' ? 'Active' : 'Completed',
         type: 'staff_attendance',
+      });
+    }
+
+    // TRAINER ROLE: Return only floor attendance, athlete activity, and shifts
+    // Absolutely NO revenue, member database totals, or financial subscription data.
+    if (isTrainer) {
+      combinedActivity.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+
+      const trainerStatsCards = [
+        {
+          id: 'checkins',
+          name: "Today's Floor Check-ins",
+          value: totalCheckinsToday.toLocaleString(),
+          change: `${memberCheckinsToday} athletes, ${staffCheckinsToday} staff`,
+          trend: 'up',
+          href: '/dashboard/attendance',
+        },
+        {
+          id: 'athletes',
+          name: "Athletes Present Today",
+          value: memberCheckinsToday.toLocaleString(),
+          change: `${totalMemberPunchesToday} total gym punches`,
+          trend: 'up',
+          href: '/dashboard/attendance',
+        },
+        {
+          id: 'staff_on_duty',
+          name: "Staff & Trainers on Duty",
+          value: staffCheckinsToday.toLocaleString(),
+          change: `${totalStaffPunchesToday} shift punches`,
+          trend: 'up',
+          href: '/dashboard/attendance',
+        },
+        {
+          id: 'punches',
+          name: "Total Facility Punches",
+          value: (totalMemberPunchesToday + totalStaffPunchesToday).toLocaleString(),
+          change: `${totalMemberPunchesToday} athletes, ${totalStaffPunchesToday} staff`,
+          trend: 'up',
+          href: '/dashboard/attendance',
+        },
+      ];
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          stats: trainerStatsCards,
+          summary: {
+            memberCheckinsToday,
+            totalMemberPunchesToday,
+            staffCheckinsToday,
+            totalStaffPunchesToday,
+            totalCheckinsToday,
+          },
+          recentActivity: combinedActivity.slice(0, 8),
+        },
+      });
+    }
+
+    // ADMIN / SUPERADMIN / RECEPTIONIST ROLES
+    // 2. Members Statistics
+    const [userRows] = await pool.query(`
+      SELECT 
+        COUNT(*) as totalMembers,
+        SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) as activeMembers,
+        SUM(CASE WHEN created_at >= DATE_FORMAT(NOW(), '%Y-%m-01') THEN 1 ELSE 0 END) as newMembersThisMonth
+      FROM users
+    `);
+    const totalMembers = Number(userRows[0]?.totalMembers) || 0;
+    const activeMembers = Number(userRows[0]?.activeMembers) || 0;
+    const newMembersThisMonth = Number(userRows[0]?.newMembersThisMonth) || 0;
+
+    // 3. Subscriptions Statistics
+    const [membershipRows] = await pool.query(`
+      SELECT 
+        COUNT(*) as totalMemberships,
+        SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) as activeMemberships,
+        SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as pendingMemberships,
+        SUM(CASE WHEN status = 'paused' THEN 1 ELSE 0 END) as pausedMemberships
+      FROM memberships
+    `);
+    const totalMemberships = Number(membershipRows[0]?.totalMemberships) || 0;
+    const activeMemberships = Number(membershipRows[0]?.activeMemberships) || 0;
+    const pendingMemberships = Number(membershipRows[0]?.pendingMemberships) || 0;
+    const pausedMemberships = Number(membershipRows[0]?.pausedMemberships) || 0;
+
+    // 4. Revenue from Approved Subscription Orders
+    const [orderRows] = await pool.query(`
+      SELECT amount, status, created_at, reviewed_at
+      FROM subscription_orders
+      WHERE status = 'approved'
+    `);
+
+    let totalRevenue = 0;
+    let monthlyRevenue = 0;
+    const currentMonthKey = new Date().toISOString().slice(0, 7); // 'YYYY-MM'
+
+    for (const ord of orderRows) {
+      const rawNum = parseInt((ord.amount || '').replace(/[^0-9]/g, ''), 10) || 0;
+      totalRevenue += rawNum;
+
+      const orderMonth = ord.created_at ? new Date(ord.created_at).toISOString().slice(0, 7) : null;
+      if (orderMonth === currentMonthKey) {
+        monthlyRevenue += rawNum;
+      }
+    }
+
+    // 5. Orders Activity
+    const [recentOrders] = await pool.query(`
+      SELECT 
+        so.id, so.order_id, so.type, so.plan_title, so.amount, so.status, so.created_at,
+        u.name as member_name
+      FROM subscription_orders so
+      LEFT JOIN users u ON u.id = so.user_id
+      ORDER BY so.created_at DESC
+      LIMIT 8
+    `);
+
+    for (const o of recentOrders) {
+      let actionText = '';
+      if (o.type === 'new_subscription') actionText = `New Pass: ${o.plan_title} (${o.amount})`;
+      else if (o.type === 'extension') actionText = `Pass Extension: ${o.plan_title} (${o.amount})`;
+      else if (o.type === 'renewal') actionText = `Pass Renewal: ${o.plan_title} (${o.amount})`;
+      else actionText = `Order: ${o.plan_title} (${o.amount})`;
+
+      combinedActivity.push({
+        id: `ord-${o.id}`,
+        member: o.member_name || 'Athlete Member',
+        action: actionText,
+        time: formatActivityTime(o.created_at),
+        timestamp: new Date(o.created_at).getTime(),
+        status: o.status === 'approved' ? 'Completed' : o.status === 'pending' ? 'Pending Review' : 'Rejected',
+        type: 'subscription',
       });
     }
 
