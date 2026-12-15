@@ -42,8 +42,8 @@ router.post('/attendance/punch', markAttendance);
 router.get('/attendance/my-status', getMyAttendanceStatus);
 
 // 4. Member Attendance Sheet (Superadmin, Admin, Receptionist)
-router.get('/attendance/members', adminAuth, getMemberAttendanceSheet);
-router.get('/admin/attendance/members', adminAuth, getMemberAttendanceSheet);
+router.get('/attendance/members', adminAuth, requireRoles('superadmin', 'admin', 'receptionist'), getMemberAttendanceSheet);
+router.get('/admin/attendance/members', adminAuth, requireRoles('superadmin', 'admin', 'receptionist'), getMemberAttendanceSheet);
 
 // 5. Staff Attendance Logs Report (Superadmin, Admin, Receptionist, Trainer)
 router.get('/attendance/logs', adminAuth, requireRoles('superadmin', 'admin', 'receptionist', 'trainer'), getAttendanceLogs);

@@ -108,41 +108,108 @@ async function getDashboardStats(req, res) {
       });
     }
 
-    // TRAINER ROLE: Return only floor attendance, athlete activity, and shifts
-    // Absolutely NO revenue, member database totals, or financial subscription data.
+    // TRAINER ROLE: Return strictly personal attendance & shift data for this trainer ONLY.
+    // Do NOT expose facility-wide floor check-ins, other staff shifts, member totals, or revenue.
     if (isTrainer) {
-      combinedActivity.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+      const trainerId = req.admin.id;
+
+      const [myTodayPunches] = await pool.query(`
+        SELECT id, punch_type, punch_time, DATE_FORMAT(punch_time, '%h:%i %p') as time_formatted
+        FROM staff_attendance_logs
+        WHERE staff_id = ? AND date = CURDATE()
+        ORDER BY punch_time ASC
+      `, [trainerId]);
+
+      // Calculate today's worked hours & live status for this trainer
+      let todayMs = 0;
+      let lastIn = null;
+      for (const p of myTodayPunches) {
+        const t = new Date(p.punch_time).getTime();
+        if (isNaN(t)) continue;
+        if (p.punch_type === 'IN') {
+          lastIn = t;
+        } else if (p.punch_type === 'OUT' && lastIn) {
+          todayMs += Math.max(0, t - lastIn);
+          lastIn = null;
+        }
+      }
+      const isCurrentlyIn = Boolean(lastIn);
+      if (isCurrentlyIn && lastIn) {
+        todayMs += Math.max(0, Date.now() - lastIn);
+      }
+      const todayMinutes = Math.floor(todayMs / (1000 * 60));
+      const todayFormatted = `${Math.floor(todayMinutes / 60)} hrs ${todayMinutes % 60} mins`;
+
+      const statusToday = myTodayPunches.length === 0
+        ? 'NOT PUNCHED'
+        : isCurrentlyIn
+        ? 'CHECKED IN'
+        : 'CHECKED OUT';
+      const firstInToday = myTodayPunches.find((p) => p.punch_type === 'IN');
+
+      const [myMonthStats] = await pool.query(`
+        SELECT
+          COUNT(DISTINCT date) as daysPresentThisMonth,
+          COUNT(*) as punchesThisMonth
+        FROM staff_attendance_logs
+        WHERE staff_id = ?
+          AND date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')
+      `, [trainerId]);
+
+      const daysPresentThisMonth = Number(myMonthStats[0]?.daysPresentThisMonth) || 0;
+      const punchesThisMonth = Number(myMonthStats[0]?.punchesThisMonth) || 0;
+
+      const [myRecentPunches] = await pool.query(`
+        SELECT
+          id, punch_type, punch_time,
+          DATE_FORMAT(punch_time, '%h:%i %p') as time_formatted,
+          DATE_FORMAT(date, '%Y-%m-%d') as date_formatted
+        FROM staff_attendance_logs
+        WHERE staff_id = ?
+        ORDER BY punch_time DESC
+        LIMIT 10
+      `, [trainerId]);
+
+      const personalActivity = myRecentPunches.map((p) => ({
+        id: `my-punch-${p.id}`,
+        member: req.admin.name || 'You',
+        action: `Shift Check-${p.punch_type} (${p.date_formatted} • ${p.time_formatted})`,
+        time: formatActivityTime(p.punch_time),
+        timestamp: new Date(p.punch_time).getTime(),
+        status: p.punch_type === 'IN' ? 'Active' : 'Completed',
+        type: 'staff_attendance',
+      }));
 
       const trainerStatsCards = [
         {
-          id: 'checkins',
-          name: "Today's Floor Check-ins",
-          value: totalCheckinsToday.toLocaleString(),
-          change: `${memberCheckinsToday} athletes, ${staffCheckinsToday} staff`,
+          id: 'my_status',
+          name: 'My Shift Status',
+          value: statusToday,
+          change: firstInToday ? `Clocked in at ${firstInToday.time_formatted}` : 'Not clocked in yet today',
           trend: 'up',
           href: '/dashboard/attendance',
         },
         {
-          id: 'athletes',
-          name: "Athletes Present Today",
-          value: memberCheckinsToday.toLocaleString(),
-          change: `${totalMemberPunchesToday} total gym punches`,
+          id: 'my_hours',
+          name: 'Hours Worked Today',
+          value: todayFormatted,
+          change: `${myTodayPunches.length} punch${myTodayPunches.length !== 1 ? 'es' : ''} today`,
           trend: 'up',
           href: '/dashboard/attendance',
         },
         {
-          id: 'staff_on_duty',
-          name: "Staff & Trainers on Duty",
-          value: staffCheckinsToday.toLocaleString(),
-          change: `${totalStaffPunchesToday} shift punches`,
+          id: 'my_days',
+          name: 'Days Present (Month)',
+          value: daysPresentThisMonth.toLocaleString(),
+          change: 'Your attendance days this month',
           trend: 'up',
           href: '/dashboard/attendance',
         },
         {
-          id: 'punches',
-          name: "Total Facility Punches",
-          value: (totalMemberPunchesToday + totalStaffPunchesToday).toLocaleString(),
-          change: `${totalMemberPunchesToday} athletes, ${totalStaffPunchesToday} staff`,
+          id: 'my_punches',
+          name: 'My Punches (Month)',
+          value: punchesThisMonth.toLocaleString(),
+          change: 'Your IN / OUT punches this month',
           trend: 'up',
           href: '/dashboard/attendance',
         },
@@ -153,13 +220,12 @@ async function getDashboardStats(req, res) {
         data: {
           stats: trainerStatsCards,
           summary: {
-            memberCheckinsToday,
-            totalMemberPunchesToday,
-            staffCheckinsToday,
-            totalStaffPunchesToday,
-            totalCheckinsToday,
+            todayPunchesCount: myTodayPunches.length,
+            daysPresentThisMonth,
+            punchesThisMonth,
+            isCurrentlyIn,
           },
-          recentActivity: combinedActivity.slice(0, 8),
+          recentActivity: personalActivity,
         },
       });
     }

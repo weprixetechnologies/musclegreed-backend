@@ -228,6 +228,7 @@ async function markAttendance(req, res) {
     // 1. Identify User (Athlete Member or Staff)
     let memberUser = null;
     let staffUser = null;
+    let issuedSession = null;
 
     if (req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
       const authToken = req.headers.authorization.split(' ')[1];
@@ -235,7 +236,10 @@ async function markAttendance(req, res) {
       try {
         const decodedMember = jwt.verify(authToken, JWT_SECRET);
         if (decodedMember && decodedMember.id) {
-          memberUser = decodedMember;
+          const [mRows] = await pool.query('SELECT id, name, phone, status FROM users WHERE id = ? LIMIT 1', [decodedMember.id]);
+          if (mRows.length > 0) {
+            memberUser = mRows[0];
+          }
         }
       } catch (e) { }
 
@@ -251,35 +255,106 @@ async function markAttendance(req, res) {
     }
 
     // If still not authenticated, check credentials in body
-    if (!memberUser && !staffUser) {
-      // Check phone/password for members
-      if (phone && password) {
-        const cleanPhone = phone.trim().replace(/\s+/g, '');
-        const [users] = await pool.query('SELECT * FROM users WHERE phone = ?', [cleanPhone]);
-        if (users.length > 0) {
-          const match = await bcrypt.compare(password, users[0].password);
-          if (match) {
-            memberUser = {
-              id: users[0].id,
-              name: users[0].name,
-              phone: users[0].phone,
-              status: users[0].status,
-            };
+    const rawIdentifier = String(req.body.identifier || email || phone || '').trim();
+    if (!memberUser && !staffUser && rawIdentifier && password) {
+      const cleanPhone = rawIdentifier.replace(/[\s()-]+/g, '');
+
+      // A. Try Staff / Admin lookup (by email or phone)
+      const [admins] = await pool.query(
+        'SELECT * FROM admins WHERE LOWER(email) = LOWER(?) OR phone = ? LIMIT 1',
+        [rawIdentifier, cleanPhone]
+      );
+      if (admins.length > 0) {
+        const match = await bcrypt.compare(password, admins[0].password);
+        if (match) {
+          const adm = admins[0];
+          staffUser = {
+            id: adm.id,
+            name: adm.name,
+            email: adm.email,
+            role: adm.role,
+          };
+
+          const accessToken = jwt.sign(
+            { id: adm.id, email: adm.email, role: adm.role, name: adm.name },
+            process.env.JWT_ACCESS_SECRET,
+            { expiresIn: '15m' }
+          );
+          const refreshToken = jwt.sign(
+            { id: adm.id, tokenId: `${Date.now()}-${Math.random().toString(36).substring(2, 9)}` },
+            process.env.JWT_REFRESH_SECRET,
+            { expiresIn: '7d' }
+          );
+
+          try {
+            await pool.query(
+              'INSERT INTO refresh_tokens (admin_id, token, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 7 DAY))',
+              [adm.id, refreshToken]
+            );
+            const isHttps =
+              Boolean(req?.secure) ||
+              req?.headers?.['x-forwarded-proto'] === 'https' ||
+              process.env.NODE_ENV === 'production';
+            res.cookie('refreshToken', refreshToken, {
+              httpOnly: true,
+              secure: Boolean(isHttps),
+              sameSite: isHttps ? 'none' : 'lax',
+              maxAge: 7 * 24 * 60 * 60 * 1000,
+              path: '/',
+            });
+          } catch (tokenErr) {
+            console.warn('Could not persist staff refresh token during punch:', tokenErr.message);
           }
+
+          issuedSession = {
+            type: 'staff',
+            accessToken,
+            refreshToken,
+            admin: staffUser,
+          };
         }
       }
 
-      // Check email/password for staff
-      if (!memberUser && email && password) {
-        const [admins] = await pool.query('SELECT * FROM admins WHERE email = ?', [email.trim()]);
-        if (admins.length > 0) {
-          const match = await bcrypt.compare(password, admins[0].password);
+      // B. Try Member lookup (by phone or Membership ID like MG-XXXXX)
+      if (!staffUser) {
+        let matchedUsers = [];
+        if (/^MG-/i.test(rawIdentifier)) {
+          const [rowsByMid] = await pool.query(
+            `SELECT u.* FROM memberships m
+             JOIN users u ON m.user_id = u.id
+             WHERE UPPER(m.membership_id) = UPPER(?)
+             LIMIT 1`,
+            [rawIdentifier]
+          );
+          matchedUsers = rowsByMid;
+        }
+        if (matchedUsers.length === 0) {
+          const [rowsByPhone] = await pool.query(
+            'SELECT * FROM users WHERE phone = ? LIMIT 1',
+            [cleanPhone]
+          );
+          matchedUsers = rowsByPhone;
+        }
+
+        if (matchedUsers.length > 0) {
+          const match = await bcrypt.compare(password, matchedUsers[0].password);
           if (match) {
-            staffUser = {
-              id: admins[0].id,
-              name: admins[0].name,
-              email: admins[0].email,
-              role: admins[0].role,
+            const usr = matchedUsers[0];
+            memberUser = {
+              id: usr.id,
+              name: usr.name,
+              phone: usr.phone,
+              status: usr.status,
+            };
+            const memberJwt = jwt.sign(
+              { id: usr.id, phone: usr.phone, name: usr.name },
+              JWT_SECRET,
+              { expiresIn: '30d' }
+            );
+            issuedSession = {
+              type: 'member',
+              token: memberJwt,
+              user: memberUser,
             };
           }
         }
@@ -287,6 +362,13 @@ async function markAttendance(req, res) {
     }
 
     if (!memberUser && !staffUser) {
+      if (rawIdentifier || password) {
+        return res.status(401).json({
+          success: false,
+          invalidCredentials: true,
+          message: 'Invalid ID/Email/Phone or password. Please check your credentials and try again.',
+        });
+      }
       return res.status(401).json({
         success: false,
         requiresLogin: true,
@@ -417,6 +499,7 @@ async function markAttendance(req, res) {
         distanceMeters: distanceMeters !== null ? Math.round(distanceMeters) : null,
         totalWorkingHoursToday: totalHoursFormatted,
         todayPunches: allTodayPunches,
+        session: issuedSession,
         message: `Successfully recorded check-${punchType.toLowerCase()}! Workout session duration today: ${totalHoursFormatted}.`,
       });
     }
@@ -467,6 +550,7 @@ async function markAttendance(req, res) {
       distanceMeters: distanceMeters !== null ? Math.round(distanceMeters) : null,
       totalWorkingHoursToday: totalHoursFormatted,
       todayPunches: allTodayPunches,
+      session: issuedSession,
       message: `Successfully punched ${punchType}! Total working hours today: ${totalHoursFormatted}.`,
     });
   } catch (error) {
@@ -486,12 +570,19 @@ async function getAttendanceLogs(req, res) {
     let targetDate = (date && date.trim()) ? date.trim() : todayDate;
     const isToday = targetDate === todayDate;
 
-    // Fetch all active staff
-    const [staffList] = await pool.query(`
-      SELECT id, name, email, role, phone
-      FROM admins
-      ORDER BY role ASC, name ASC
-    `);
+    const isTrainer = req.admin?.role?.toLowerCase() === 'trainer';
+
+    // Fetch active staff (trainers only see their own attendance record)
+    const [staffList] = isTrainer
+      ? await pool.query(
+          'SELECT id, name, email, role, phone FROM admins WHERE id = ?',
+          [req.admin.id]
+        )
+      : await pool.query(`
+          SELECT id, name, email, role, phone
+          FROM admins
+          ORDER BY role ASC, name ASC
+        `);
 
     // Fetch all punches for target date
     const [punches] = await pool.query(`
