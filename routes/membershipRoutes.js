@@ -15,6 +15,14 @@ const {
   updateMemberStatus,
   updateMembershipStatus,
 } = require('../controllers/membershipController');
+const {
+  getImportSchema,
+  downloadImportTemplate,
+  inspectImportFile,
+  previewImportMembers,
+  formatImportXlsx,
+  executeImportMembers,
+} = require('../controllers/memberImportController');
 
 const storage = multer.memoryStorage();
 const upload = multer({
@@ -61,8 +69,14 @@ router.put('/admin/payment-settings', adminAuth, requireRoles('superadmin', 'adm
 router.get('/admin/subscription-orders', adminAuth, requireRoles('superadmin', 'admin', 'receptionist'), getAdminSubscriptionOrders);
 router.put('/admin/subscription-orders/:orderId/review', adminAuth, requireRoles('superadmin', 'admin', 'receptionist'), reviewSubscriptionOrder);
 
-// Members directory
+// Members directory & XLSX formatter / importer
 router.get('/admin/members', adminAuth, requireRoles('superadmin', 'admin', 'receptionist'), getAdminMembers);
+router.get('/admin/members/import/schema', adminAuth, requireRoles('superadmin', 'admin', 'receptionist'), getImportSchema);
+router.post('/admin/members/import/template', adminAuth, requireRoles('superadmin', 'admin', 'receptionist'), downloadImportTemplate);
+router.post('/admin/members/import/inspect', adminAuth, requireRoles('superadmin', 'admin', 'receptionist'), upload.single('file'), inspectImportFile);
+router.post('/admin/members/import/preview', adminAuth, requireRoles('superadmin', 'admin', 'receptionist'), previewImportMembers);
+router.post('/admin/members/import/format-xlsx', adminAuth, requireRoles('superadmin', 'admin', 'receptionist'), formatImportXlsx);
+router.post('/admin/members/import/execute', adminAuth, requireRoles('superadmin', 'admin', 'receptionist'), executeImportMembers);
 router.put('/admin/members/:id/status', adminAuth, requireRoles('superadmin', 'admin', 'receptionist'), updateMemberStatus);
 router.put('/admin/memberships/:membershipId/status', adminAuth, requireRoles('superadmin', 'admin', 'receptionist'), updateMembershipStatus);
 

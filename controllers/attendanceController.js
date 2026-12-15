@@ -157,14 +157,33 @@ async function updateGeofence(req, res) {
   try {
     const { latitude, longitude, radiusMeters, isEnabled, locationName } = req.body;
 
-    if (latitude === undefined || longitude === undefined || !radiusMeters) {
+    const parsedLat = Number(latitude);
+    const parsedLng = Number(longitude);
+    const parsedRadius = parseInt(radiusMeters, 10);
+
+    if (
+      latitude === undefined ||
+      latitude === null ||
+      latitude === '' ||
+      longitude === undefined ||
+      longitude === null ||
+      longitude === '' ||
+      !Number.isFinite(parsedLat) ||
+      !Number.isFinite(parsedLng) ||
+      parsedLat < -90 ||
+      parsedLat > 90 ||
+      parsedLng < -180 ||
+      parsedLng > 180 ||
+      !Number.isFinite(parsedRadius) ||
+      parsedRadius < 10
+    ) {
       return res.status(400).json({
         success: false,
-        message: 'Latitude, longitude, and radius (in meters) are required.',
+        message: 'Valid latitude, longitude, and radius (at least 10 meters) are required.',
       });
     }
 
-    const radius = Math.max(10, parseInt(radiusMeters, 10) || 100);
+    const radius = Math.max(10, parsedRadius);
     const enabled = isEnabled === undefined ? true : Boolean(isEnabled);
     const locName = locationName ? locationName.trim() : 'MuscleGreed Main Facility';
 
@@ -178,14 +197,14 @@ async function updateGeofence(req, res) {
         location_name = ?,
         updated_at = NOW()
       WHERE id = 1
-    `, [latitude, longitude, radius, enabled ? 1 : 0, locName]);
+    `, [parsedLat, parsedLng, radius, enabled ? 1 : 0, locName]);
 
     return res.status(200).json({
       success: true,
       message: 'Gym geofence settings updated successfully.',
       data: {
-        geofenceLatitude: latitude,
-        geofenceLongitude: longitude,
+        geofenceLatitude: parsedLat,
+        geofenceLongitude: parsedLng,
         geofenceRadiusMeters: radius,
         isGeofenceEnabled: enabled,
         locationName: locName,
